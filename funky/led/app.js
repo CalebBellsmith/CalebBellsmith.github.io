@@ -125,6 +125,7 @@
     $('link').dataset.state = msg.state;
     $('linkText').textContent = LINK_TEXT[msg.state] || msg.state;
     $('link').title = msg.detail || 'Click to search again';
+    lastDetail = paired ? '' : (msg.detail || '');
     if (!paired) { $('rssi').textContent = ''; realFrame = null; replyQueue.length = 0; }
     if (paired !== wasPaired) log(paired ? 'Board connected.' : 'Board disconnected.', 'sys');
     if (msg.detail && msg.state !== 'paired') log(msg.detail, 'sys');
@@ -154,7 +155,11 @@
   });
 
   link.on('state', ({ line }) => applyBoardState(line));
-  link.on('debug', ({ line }) => log(line, 'sys'));      // Web Bluetooth connection steps
+  // Web Bluetooth connection steps: into the Console, which opens itself when something fails
+  link.on('debug', ({ line }) => {
+    log(line, 'sys');
+    if (/^(Stopped|Picker|Couldn't|The board closed|Listening)/.test(line)) $('log').closest('details').open = true;
+  });
 
   link.on('reply', ({ line }) => {
     if (line === 'OK' || line.startsWith('ERR')) {
@@ -295,9 +300,11 @@
     return !['ready', 'needs-pairing'].includes($('link').dataset.state);
   }
 
+  let lastDetail = '';
   function updateNote() {
     const note = $('stageNote');
     if (paired) note.textContent = 'Live from the board.';
+    else if (link.kind === 'web' && lastDetail) note.textContent = lastDetail;
     else if (link.kind === 'preview') note.textContent = 'Simulated preview. Controlling the board needs Chrome, Edge or Arc (Web Bluetooth) or the Mac app.';
     else if (link.kind === 'web' && !readyToConnect()) note.textContent = 'Simulated preview. Use the button above to connect to the board.';
     else note.textContent = 'Simulated preview. Changes reach the board once it connects.';

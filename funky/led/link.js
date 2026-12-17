@@ -135,7 +135,9 @@
       if (!(await this.available())) return;
       // Embedded on the LED tab, the tab's Launch button starts the connection instead.
       if (new URLSearchParams(location.search).has('wait')) return this.emitLink('ready', 'Press Launch to connect.');
-      if (!(await this.connectKnown())) this.emitLink('ready', 'Click to pick your matrix in the Bluetooth window.');
+      const known = await this.knownDevice();
+      if (known && await this.tryKnown(known, 8000)) return;
+      this.emitLink('ready', 'Click to pick your matrix in the Bluetooth window.');
     }
 
     // A board this browser has connected to before reconnects with no picker.
@@ -143,16 +145,32 @@
       if (!navigator.bluetooth.getDevices) return null;
       try {
         const all = await navigator.bluetooth.getDevices();
-        return all.find((d) => this.device && d.id === this.device.id) || all[0] || null;
+        return all.find((d) => this.device && d.id === this.device.id)
+          || all.find((d) => d.name === 'LED Matrix') || all[0] || null;
       } catch (e) { return null; }
     }
 
-    async connectKnown() {
-      const known = this.device || await this.knownDevice();
-      if (!known) return false;
-      this.adopt(known);
-      this.connect();
-      return true;
+    // Chrome on macOS often can't connect to a remembered board until it has heard it
+    // advertise again this session, so listen for an advertisement first, then connect.
+    async heard(dev, ms) {
+      if (!dev.watchAdvertisements) return true;
+      if (dev.watchingAdvertisements) return true;
+      return new Promise((resolve) => {
+        const done = (ok) => { clearTimeout(t); dev.removeEventListener('advertisementreceived', onAd); resolve(ok); };
+        const onAd = () => { this.debug('Heard the board advertising.'); done(true); };
+        const t = setTimeout(() => done(false), ms);
+        dev.addEventListener('advertisementreceived', onAd);
+        dev.watchAdvertisements().catch((e) => { this.debug('Listening for the board: ' + e.name + ': ' + e.message); done(true); });
+      });
+    }
+
+    // One bounded attempt at a remembered board. Resolves true once paired.
+    async tryKnown(dev, budgetMs) {
+      this.adopt(dev);
+      this.debug('Trying the board this browser remembers ("' + (dev.name || 'board') + '").');
+      const t0 = performance.now();
+      if (!(await this.heard(dev, Math.min(2500, budgetMs / 2)))) this.debug("Didn't hear it advertise yet; trying to connect anyway.");
+      return this.connect({ once: true, timeoutMs: Math.max(1500, budgetMs - (performance.now() - t0)) });
     }
 
     // Launch button / status pill. Must run inside that click: if the board is new to this
@@ -160,18 +178,30 @@
     async launch() {
       this.pairing = readPairing();
       if (!this.pairing) return this.emitLink('needs-pairing', 'Paste your pairing.json on the LED tab first.');
-      if (this.paired) return;
-      if (await this.connectKnown()) return;
+      if (this.paired || this.connecting) return;
+      if (!(await this.available())) return;
+      clearTimeout(this.retry);
+      const known = this.device || await this.knownDevice();
+      // A remembered board gets ~3.5 s; then the picker, while the click still counts.
+      if (known && await this.tryKnown(known, 3500)) return;
+      if (known) this.debug("Couldn't reach the remembered board; opening the picker instead.");
       return this.pick();
     }
 
-    // Status pill: drop the current link and connect again (picker only if needed).
+    // Status pill: always the picker (the way out if a remembered board won't answer).
     async reconnect() {
-      if (this.device && this.device.gatt.connected) { this.device.gatt.disconnect(); return; }
-      return this.launch();
+      this.pairing = readPairing();
+      if (!this.pairing) return this.emitLink('needs-pairing', 'Paste your pairing.json on the LED tab first.');
+      if (this.device && this.device.gatt.connected) { this.manualDrop = true; this.device.gatt.disconnect(); }
+      clearTimeout(this.retry);
+      return this.pick();
     }
 
     async pick() {
+      if (navigator.userActivation && !navigator.userActivation.isActive) {
+        // Chrome only opens its picker straight after a click.
+        return this.emitLink('ready', 'Click here to pick your matrix in the Bluetooth window.');
+      }
       this.debug('Opening the Bluetooth picker (it lists only your board).');
       try {
         const dev = await navigator.bluetooth.requestDevice({
@@ -203,14 +233,18 @@
                      ' ms after connecting, before the key check finished (it allows 5 s).');
         }
         this.connectedAt = 0;
-        this.emitLink('scanning', was ? 'Lost the board; trying to reconnect.' : undefined);
-        this.scheduleRetry(1500);
+        if (this.manualDrop) { this.manualDrop = false; return; }
+        if (was) {
+          // Only a link that worked is retried by itself; otherwise wait for a click.
+          this.emitLink('scanning', 'Lost the board; trying to reconnect.');
+          this.scheduleRetry(1500);
+        }
       });
     }
 
     scheduleRetry(ms) {
       clearTimeout(this.retry);
-      this.retry = setTimeout(() => this.connect(), ms);
+      this.retry = setTimeout(() => this.connect({ retrying: true }), ms);
     }
 
     listen(name, ch) {
@@ -221,17 +255,22 @@
 
     // The board drops anyone who hasn't proved the key within 5 s of connecting, so the
     // handshake goes first and everything else (status, live frames, replies) after it.
-    async connect() {
+    async connect(opts = {}) {
       const dev = this.device;
-      if (!dev || this.connecting) return;
+      if (!dev || this.connecting) return false;
       this.connecting = true;
+      let timer;
       clearTimeout(this.retry);
       let step = 'connecting';
       const ms = () => (performance.now() - this.connectedAt).toFixed(0) + ' ms';
       try {
         this.emitLink('connecting');
         const t = performance.now();
-        const server = await dev.gatt.connect();
+        const server = await Promise.race([
+          dev.gatt.connect(),
+          new Promise((_, rej) => { timer = setTimeout(() => rej(new DOMException('no answer from the board', 'TimeoutError')), opts.timeoutMs || 10000); }),
+        ]);
+        clearTimeout(timer);
         this.connectedAt = performance.now();
         this.debug('Connected in ' + (this.connectedAt - t).toFixed(0) + ' ms.');
         step = 'finding the matrix service';
@@ -260,15 +299,15 @@
         this.emitLink('paired');
         this.debug('All channels ready at ' + ms() + '.');
         if (this.chars.state) this.emit('state', { line: new TextDecoder().decode(bytesOf(await this.chars.state.readValue())) });
+        return true;
       } catch (e) {
+        clearTimeout(timer);
         this.debug('Stopped during ' + step + ': ' + e.name + ': ' + e.message);
-        if (!dev.gatt.connected) {
-          this.emitLink('scanning', step === 'connecting' ? 'Board not in range yet; still looking.' : 'The board dropped the connection; retrying.');
-          this.scheduleRetry(step === 'connecting' ? 4000 : 1500);
-        } else {
-          this.emitLink('connecting', 'Failed during ' + step + ': ' + e.message);
-          dev.gatt.disconnect();
-        }
+        this.manualDrop = true;                       // our own hang-up isn't a lost link
+        if (dev.gatt.connected) dev.gatt.disconnect(); else this.manualDrop = false;
+        if (opts.retrying) this.scheduleRetry(4000);  // a link that had worked keeps trying
+        else if (!opts.once) this.emitLink('ready', "Couldn't connect (" + step + '). Click to try again.');
+        return false;
       } finally {
         this.connecting = false;
       }
