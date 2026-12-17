@@ -9,9 +9,10 @@
   const W = 8, H = 8;
   const EFFECTS = MatrixSim.EFFECTS;                 // ocean ... music
   const REAL_FRAME_STALE_MS = 2500;
+  const REQUIRED_FW = 8;                             // FW_VERSION in led_matrix_control.ino
   const MODE_TILES = [
     ['ocean', 'Ocean'], ['lava', 'Lava'], ['caustic', 'Caustic'], ['aurora', 'Aurora'],
-    ['fireflies', 'Fireflies'], ['candle', 'Candle'], ['rain', 'Rain'], ['stars', 'Stars'], ['music', 'Music'],
+    ['fireflies', 'Fireflies'], ['candle', 'Candle'], ['rain', 'Rain'], ['stars', 'Stars'], ['sky', 'Sky'], ['music', 'Music'],
     ['solid', 'Solid'], ['paint', 'Paint'], ['off', 'Off'],
   ];
   const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -35,6 +36,8 @@
   let realBright = 32;
   let realFrameAt = 0;
   let boardClock = false;
+  let fwDismissed = false;
+  let boardUp = null;            // board uptime (s) from its last status, to spot restarts
   let uiMode = 'ocean';          // an effect, sunrise, solid, paint or off
   let eraser = false;
   let audioOn = false;
@@ -80,7 +83,7 @@
     const simReply = sim.command(line);
     if (paired) {
       link.send(line);
-      replyQueue.push({ fromConsole: !!opts.fromConsole, kind: opts.kind || null });
+      replyQueue.push({ fromConsole: !!opts.fromConsole, kind: opts.kind || null, known: simReply === 'OK' });
       if (!opts.silent) log('→ ' + line, 'tx');
     } else {
       if (!opts.silent) log('→ ' + line + '   (preview only)', 'tx');
@@ -136,6 +139,7 @@
     send(`TIME ${Math.floor(Date.now() / 1000)} ${-new Date().getTimezoneOffset()}`, { silent: true });
     sceneLines = [];
     send('SCENES', { silent: true, kind: 'scenes' });
+    send('STATUS', { silent: true, kind: 'status' });   // the board's real mode, whatever the page assumed
   }
 
   link.on('frame', ({ bytes }) => {
@@ -150,10 +154,16 @@
   });
 
   link.on('state', ({ line }) => applyBoardState(line));
+  link.on('debug', ({ line }) => log(line, 'sys'));      // Web Bluetooth connection steps
 
   link.on('reply', ({ line }) => {
     if (line === 'OK' || line.startsWith('ERR')) {
       const q = replyQueue.shift();
+      if (line.startsWith('ERR') && paired) {
+        // The board refused something the preview already did: show the board's real state again.
+        if (line.startsWith('ERR unknown command') && q && q.known) showFwBanner(true, true);   // a command this app knows
+        send('STATUS', { silent: true, kind: 'status' });
+      }
       if (q && q.kind === 'scenes' && line === 'OK' && sceneLines) {
         const list = new Array(MatrixSim.NUM_SCENES).fill(null);
         for (const s of sceneLines) list[s.i] = s.scene;
@@ -162,6 +172,9 @@
         saveSceneCache();
       }
       if (line !== 'OK' || (q && q.fromConsole)) log('← ' + line, line === 'OK' ? '' : 'err');
+    } else if (line.startsWith('mode=')) {
+      applyBoardState(line);                         // a STATUS reply
+      if (replyQueue[0] && replyQueue[0].fromConsole) log('← ' + line);
     } else if (sceneLines && line.startsWith('scene ')) {
       // "scene i mode speed bright hue name..."
       const p = line.split(' ');
@@ -194,6 +207,13 @@
     } else if (state === 'done') {
       $('otaText').textContent = 'Firmware updated. The board is restarting and will reconnect.';
       otaHideTimer = setTimeout(() => { b.hidden = true; }, 8000);
+    } else if (state === 'error' && /partition could not be found|not enough space|no room for wireless/i.test(message || '')) {
+      // The board was flashed with a partition scheme that has only one app slot.
+      $('otaText').textContent = "This board can't take wireless updates yet: it was flashed with a partition scheme " +
+        'that has no room for a second copy of the firmware. Flash it once more over USB with Tools > Partition ' +
+        'Scheme > "Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)" (or "No FS 4MB (2MB APP x2)"). ' +
+        'After that, updates work over Bluetooth. Its current firmware is still running.';
+      otaHideTimer = setTimeout(() => { b.hidden = true; }, 60000);
     } else if (state === 'error') {
       $('otaText').textContent = 'Update failed: ' + (message || 'unknown error') + '. The old firmware is still running.';
       otaHideTimer = setTimeout(() => { b.hidden = true; }, 15000);
@@ -227,9 +247,49 @@
       sim.alarm = m ? { on: true, hh: +m[1], mm: +m[2], dur: +m[3], days: +m[4], peak: +m[5] } : Object.assign({}, sim.alarm, { on: false });
     }
     boardClock = kv.clock === '1';
+    showFwBanner(+(kv.fw || 0) < REQUIRED_FW);
+    noticeRestart(kv);
     deriveUiMode();
     syncControls();
   }
+
+  // The board reports why it last started (rst=) and for how long it's been up (up=). If the
+  // uptime went backwards since the last report, it restarted: say why, as that's usually the
+  // reason it "forgot" a mode.
+  const RESTART_TEXT = {
+    brown: 'The board just restarted because its power dipped (a brown-out). That is usually the 5 V supply ' +
+      'sagging when the LEDs get brighter, so it comes back up in its saved mode. Try lower brightness, a ' +
+      'stronger 5 V supply (2 A or more), or check the VIN and ground wires.',
+    crash: 'The board just crashed and restarted. Please note what you pressed just before, so it can be fixed.',
+    wdt: 'The board froze and was restarted by its watchdog. Please note what you pressed just before.',
+    other: 'The board just restarted unexpectedly.',
+  };
+  function noticeRestart(kv) {
+    if (kv.up === undefined || !kv.rst) return;
+    const up = +kv.up;
+    const restarted = boardUp !== null && up + 3 < boardUp;
+    boardUp = up;
+    if (!restarted) return;
+    log(`Board restarted (reason: ${kv.rst}, up ${up} s).`, kv.rst === 'sw' || kv.rst === 'power' ? 'sys' : 'err');
+    const text = RESTART_TEXT[kv.rst];
+    if (!text) return;                              // switched off and on, or after an update: expected
+    $('restartText').textContent = text;
+    $('restartBanner').hidden = false;
+  }
+  $('restartDismiss').addEventListener('click', () => { $('restartBanner').hidden = true; });
+
+  // Older firmware doesn't know the newest modes (it answers "ERR unknown command").
+  function showFwBanner(outdated, refused) {
+    const b = $('fwBanner');
+    if (!outdated || !paired) { b.hidden = true; return; }
+    if (fwDismissed && !refused) return;
+    $('fwText').textContent = "The board's firmware is older than this app, so newer modes (like Stars and Sky) " +
+      "won't do anything until it's updated. It only takes a minute, over Bluetooth.";
+    $('fwUpdate').hidden = link.kind !== 'native';
+    b.hidden = false;
+  }
+  $('fwUpdate').addEventListener('click', () => { $('fwBanner').hidden = true; link.requestOta(); });
+  $('fwDismiss').addEventListener('click', () => { fwDismissed = true; $('fwBanner').hidden = true; });
 
   function readyToConnect() {
     return !['ready', 'needs-pairing'].includes($('link').dataset.state);
@@ -340,6 +400,7 @@
     $('brightOut').textContent = Math.round((bright.value / 255) * 100) + '%';
     $('speedOut').textContent = speed.value;
     $('hueOut').textContent = hue.value + '°';
+    updateHueBar();
 
     $('cycle').value = String(sim.cycleMinutes);
     if ($('cycle').value !== String(sim.cycleMinutes)) {       // a value not in the list
@@ -351,6 +412,27 @@
     renderScenes();
     updateSleep();
     report();
+  }
+
+  // The hue bar shows what each slider position actually does to the current effect: its main
+  // colour, rotated by the same maths the board uses.
+  const MAIN_COLOUR = {
+    ocean: [0, 105, 135], lava: [255, 55, 0], caustic: [60, 170, 230], aurora: [0, 150, 70],
+    fireflies: [190, 255, 40], candle: [255, 100, 8], rain: [110, 180, 255], stars: [170, 190, 255],
+    sky: [170, 190, 255], music: [0, 60, 255],
+  };
+  let hueBarFor = null;
+  function updateHueBar() {
+    const base = MAIN_COLOUR[uiMode] || MAIN_COLOUR.ocean;
+    if (hueBarFor === base) return;
+    hueBarFor = base;
+    const stops = [];
+    for (let d = 0; d <= 360; d += 15) {
+      const c = MatrixSim.hueRotate(base, d % 360);
+      const k = 255 / Math.max(1, ...c);                      // full strength, so it reads on screen
+      stops.push(`rgb(${c.map((v) => Math.round(v * k)).join(',')}) ${((d / 360) * 100).toFixed(1)}%`);
+    }
+    hue.style.setProperty('background', `linear-gradient(90deg, ${stops.join(', ')})`, 'important');
   }
 
   const sendBright = throttle((v) => send('BRIGHT ' + v), 70);
@@ -403,7 +485,7 @@
   // ---------- Scenes ----------
   // A small swatch for a scene: its effect's palette, recoloured by its hue.
   function sceneSwatch(s) {
-    const palName = { caustic: 'ocean', rain: 'ocean', fireflies: 'aurora', stars: 'ocean' }[s.mode] || s.mode;
+    const palName = { caustic: 'ocean', rain: 'ocean', fireflies: 'aurora', stars: 'ocean', sky: 'ocean' }[s.mode] || s.mode;
     const pal = MatrixSim.PALETTES[palName] || MatrixSim.PALETTES.ocean;
     const cols = [6, 10, 14].map((i) => MatrixSim.hueRotate(pal[i], s.hue)).map((c) => `rgb(${c.join(',')})`);
     return `linear-gradient(135deg, ${cols.join(', ')})`;
@@ -534,6 +616,7 @@
     const k = e.key;
     const step = e.shiftKey ? 32 : 8;
     if (k >= '1' && k <= '9') selectMode(EFFECTS[+k - 1]);
+    else if (k === 'm' || k === 'M') selectMode('music');
     else if (k === 's' || k === 'S') selectMode('solid');
     else if (k === '0') selectMode('off');
     else if (k === 'p' || k === 'P') selectMode('paint');

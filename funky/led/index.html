@@ -11,7 +11,7 @@
     :root { --bg: #07060d; --stage: #05040a; --panel: #0f0c1d; --raise: #1a1530; --raise-hover: #241d42;
             --line: #2b2450; --text: #e9e6ff; --muted: #8e88b8; --accent: #00f0ff; --ok: #39ff9f; }
     .panel-head h1 { letter-spacing: 0.06em; text-shadow: 0 0 10px rgba(0, 240, 255, 0.5); }
-    .link[data-state="ready"], .link[data-state="needs-pairing"] { border-color: #ff2bd6; box-shadow: 0 0 10px rgba(255, 43, 214, 0.45); }
+    .link[data-state="ready"], .link[data-state="needs-pairing"], .link[data-state="bluetooth-off"] { border-color: #ff2bd6; box-shadow: 0 0 10px rgba(255, 43, 214, 0.45); }
   </style>
 </head>
 <body>
@@ -40,6 +40,19 @@
           <button type="button" class="chip primary" id="syncSend">Send my changes</button>
           <button type="button" class="chip" id="syncKeep">Keep the board's</button>
         </div>
+      </div>
+
+      <div class="banner error" id="fwBanner" hidden>
+        <p id="fwText">The board's firmware is older than this app, so some modes won't work until it's updated.</p>
+        <div class="btn-row">
+          <button type="button" class="chip primary" id="fwUpdate">Update firmware…</button>
+          <button type="button" class="chip" id="fwDismiss">Not now</button>
+        </div>
+      </div>
+
+      <div class="banner error" id="restartBanner" hidden>
+        <p id="restartText"></p>
+        <div class="btn-row"><button type="button" class="chip" id="restartDismiss">OK</button></div>
       </div>
 
       <div class="banner" id="otaBanner" hidden>
@@ -186,7 +199,7 @@
       <details class="group console">
         <summary>Keyboard shortcuts</summary>
         <dl class="keys">
-          <dt>1 – 9</dt><dd>Effects, in the order shown</dd>
+          <dt>1 – 9 · M</dt><dd>Effects, in the order shown · Music</dd>
           <dt>S · P · 0</dt><dd>Solid · Paint · Off</dd>
           <dt>Space</dt><dd>Off / back on</dd>
           <dt>N</dt><dd>Next scene or effect</dd>

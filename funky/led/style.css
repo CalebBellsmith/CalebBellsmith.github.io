@@ -147,6 +147,16 @@ body.painting #board { cursor: crosshair; }
     radial-gradient(circle at 92% 22%, #dfe8ff 0 1px, transparent 2px),
     linear-gradient(110deg, #02030a, #0a1030);
 }
+.sw-sky {
+  background:
+    radial-gradient(circle at 50% 120%, rgba(170,190,255,.35) 0, transparent 60%),
+    radial-gradient(circle at 30% 45%, #fff 0 1px, transparent 1.6px),
+    radial-gradient(circle at 55% 25%, #fff 0 1.2px, transparent 2px),
+    radial-gradient(circle at 75% 55%, #dfe8ff 0 1px, transparent 1.6px),
+    radial-gradient(circle at 15% 70%, #fff 0 .8px, transparent 1.4px),
+    radial-gradient(circle at 88% 30%, #fff 0 .8px, transparent 1.4px),
+    linear-gradient(180deg, #050a1e, #0d1a3a);
+}
 .sw-music { background: linear-gradient(90deg, #14003c, #003cff, #00dca0, #ffb400, #ff2850); }
 
 /* ---------- Banners over the preview ---------- */

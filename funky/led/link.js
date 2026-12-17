@@ -97,6 +97,8 @@
     return out;
   };
   const sameBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  // A DataView can be a window onto a bigger buffer, so copy exactly its bytes.
+  const bytesOf = (view) => new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
 
   class WebLink extends Emitter {
     constructor() {
@@ -114,9 +116,23 @@
 
     emitLink(state, detail) { this.emit('link', detail ? { state, detail } : { state }); }
 
+    // Every step goes to the panel's Console, so a failed connection says where it stopped.
+    debug(line) { this.emit('debug', { line }); }
+
+    // Chrome can't use Bluetooth if it's off or macOS hasn't allowed Chrome to use it.
+    async available() {
+      if (!navigator.bluetooth.getAvailability) return true;
+      try {
+        if (await navigator.bluetooth.getAvailability()) return true;
+      } catch (e) { return true; }
+      this.emitLink('bluetooth-off', "Chrome can't reach Bluetooth. Turn Bluetooth on, and allow your browser in System Settings > Privacy & Security > Bluetooth, then reload.");
+      return false;
+    }
+
     async start() {
       this.pairing = readPairing();
       if (!this.pairing) return this.emitLink('needs-pairing', 'Paste your pairing.json on the LED tab, then click here.');
+      if (!(await this.available())) return;
       // Embedded on the LED tab, the tab's Launch button starts the connection instead.
       if (new URLSearchParams(location.search).has('wait')) return this.emitLink('ready', 'Press Launch to connect.');
       if (!(await this.connectKnown())) this.emitLink('ready', 'Click to pick your matrix in the Bluetooth window.');
@@ -156,14 +172,22 @@
     }
 
     async pick() {
+      this.debug('Opening the Bluetooth picker (it lists only your board).');
       try {
         const dev = await navigator.bluetooth.requestDevice({
           filters: [{ services: [this.pairing.serviceUUID] }],
         });
+        this.debug('Picked "' + (dev.name || 'board') + '".');
         this.adopt(dev);
         this.connect();
       } catch (e) {
-        this.emitLink('ready', e.name === 'NotFoundError' ? 'No board picked. Click to try again.' : e.message);
+        this.debug('Picker: ' + e.name + ': ' + e.message);
+        const why = {
+          NotFoundError: 'No board picked (or none found nearby). Click to try again.',
+          SecurityError: 'Chrome blocked Bluetooth for this page. Check the site settings and that the panel is opened from https.',
+          NotAllowedError: 'Bluetooth permission was refused for this site.',
+        }[e.name];
+        this.emitLink('ready', why || e.message);
       }
     }
 
@@ -174,6 +198,11 @@
         const was = this.paired;
         this.paired = false;
         this.chars = {};
+        if (!was && this.connectedAt) {
+          this.debug('The board closed the connection ' + (performance.now() - this.connectedAt).toFixed(0) +
+                     ' ms after connecting, before the key check finished (it allows 5 s).');
+        }
+        this.connectedAt = 0;
         this.emitLink('scanning', was ? 'Lost the board; trying to reconnect.' : undefined);
         this.scheduleRetry(1500);
       });
@@ -184,34 +213,64 @@
       this.retry = setTimeout(() => this.connect(), ms);
     }
 
+    listen(name, ch) {
+      if (ch._ledListening) return;      // the same object can come back after a reconnect
+      ch._ledListening = true;
+      ch.addEventListener('characteristicvaluechanged', (e) => this.onValue(name, bytesOf(e.target.value)));
+    }
+
+    // The board drops anyone who hasn't proved the key within 5 s of connecting, so the
+    // handshake goes first and everything else (status, live frames, replies) after it.
     async connect() {
       const dev = this.device;
-      if (!dev) return;
+      if (!dev || this.connecting) return;
+      this.connecting = true;
       clearTimeout(this.retry);
+      let step = 'connecting';
+      const ms = () => (performance.now() - this.connectedAt).toFixed(0) + ' ms';
       try {
         this.emitLink('connecting');
+        const t = performance.now();
         const server = await dev.gatt.connect();
+        this.connectedAt = performance.now();
+        this.debug('Connected in ' + (this.connectedAt - t).toFixed(0) + ' ms.');
+        step = 'finding the matrix service';
         const svc = await server.getPrimaryService(this.pairing.serviceUUID);
-        const chars = {};
-        for (const [name, uuid] of Object.entries(CH)) {
-          try { chars[name] = await svc.getCharacteristic(uuid); } catch (e) { /* optional */ }
-        }
-        if (!chars.auth || !chars.cmd) throw new Error("The board's firmware looks out of date.");
-        this.chars = chars;
-        for (const name of ['auth', 'reply', 'state', 'frame']) {
-          if (!chars[name]) continue;
-          chars[name].addEventListener('characteristicvaluechanged', (e) => this.onValue(name, new Uint8Array(e.target.value.buffer)));
-          await chars[name].startNotifications();
-        }
+        step = 'opening the key channel';
+        const auth = await svc.getCharacteristic(CH.auth);
+        this.listen('auth', auth);
+        await auth.startNotifications();
+        this.chars = { auth };
+        this.debug('Key channel ready at ' + ms() + '.');
+        step = 'the key check';
         await this.handshake();
+        this.debug('Key check passed at ' + ms() + '.');
+        step = 'opening the other channels';
+        for (const [name, uuid] of Object.entries(CH)) {
+          if (name === 'auth') continue;
+          try { this.chars[name] = await svc.getCharacteristic(uuid); } catch (e) { /* optional */ }
+        }
+        if (!this.chars.cmd) throw new Error("The board's firmware looks out of date (no command channel).");
+        for (const name of ['reply', 'state', 'frame']) {
+          if (!this.chars[name]) continue;
+          this.listen(name, this.chars[name]);
+          await this.chars[name].startNotifications();
+        }
+        this.paired = true;
+        this.emitLink('paired');
+        this.debug('All channels ready at ' + ms() + '.');
+        if (this.chars.state) this.emit('state', { line: new TextDecoder().decode(bytesOf(await this.chars.state.readValue())) });
       } catch (e) {
+        this.debug('Stopped during ' + step + ': ' + e.name + ': ' + e.message);
         if (!dev.gatt.connected) {
-          this.emitLink('scanning', 'Board not in range yet; still looking.');
-          this.scheduleRetry(4000);
+          this.emitLink('scanning', step === 'connecting' ? 'Board not in range yet; still looking.' : 'The board dropped the connection; retrying.');
+          this.scheduleRetry(step === 'connecting' ? 4000 : 1500);
         } else {
-          this.emitLink('connecting', e.message);
+          this.emitLink('connecting', 'Failed during ' + step + ': ' + e.message);
           dev.gatt.disconnect();
         }
+      } finally {
+        this.connecting = false;
       }
     }
 
@@ -222,23 +281,17 @@
 
     async handshake() {
       this.emitLink('handshake');
-      const nb = new Uint8Array((await this.chars.auth.readValue()).buffer);
-      if (nb.length !== 16) throw new Error('Unexpected challenge from the board.');
+      const nb = bytesOf(await this.chars.auth.readValue());
+      if (nb.length !== 16) throw new Error('Unexpected challenge from the board (' + nb.length + ' bytes).');
       const nm = crypto.getRandomValues(new Uint8Array(16));
       this.expect = await this.hmac('ESP', nb, nm);
       const proof = await this.hmac('MAC', nb, nm);
       const answered = new Promise((resolve, reject) => {
         this.authDone = resolve;
-        setTimeout(() => reject(new Error("The board didn't finish the key check in time.")), 8000);
+        setTimeout(() => reject(new Error("The board didn't confirm the key in time.")), 6000);
       });
       await this.chars.auth.writeValueWithResponse(concat(nm, proof));
       await answered;
-      this.paired = true;
-      this.emitLink('paired');
-      if (this.chars.state) {
-        const v = await this.chars.state.readValue();
-        this.emit('state', { line: new TextDecoder().decode(v) });
-      }
     }
 
     onValue(name, v) {

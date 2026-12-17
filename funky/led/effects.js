@@ -164,14 +164,20 @@
   const nscale8 = (c, s) => [scale8(c[0], s), scale8(c[1], s), scale8(c[2], s)];
   const addSat = (a, b) => [qadd8(a[0], b[0]), qadd8(a[1], b[1]), qadd8(a[2], b[2])];
 
-  // Same luminance-preserving hue rotation as hueRotate() in the firmware.
+  // Same HSV hue rotation as hueRotate() in the firmware: keeps saturation and brightness.
   function hueRotate(c, deg) {
-    const a = (deg * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
-    const [r, g, b] = c;
-    const nr = (0.213 + co * 0.787 - si * 0.213) * r + (0.715 - co * 0.715 - si * 0.715) * g + (0.072 - co * 0.072 + si * 0.928) * b;
-    const ng = (0.213 - co * 0.213 + si * 0.143) * r + (0.715 + co * 0.285 + si * 0.140) * g + (0.072 - co * 0.072 - si * 0.283) * b;
-    const nb = (0.213 - co * 0.213 - si * 0.787) * r + (0.715 - co * 0.715 + si * 0.715) * g + (0.072 + co * 0.928 + si * 0.072) * b;
-    return [clamp(Math.trunc(nr + 0.5), 0, 255), clamp(Math.trunc(ng + 0.5), 0, 255), clamp(Math.trunc(nb + 0.5), 0, 255)];
+    const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d <= 0 || deg === 0) return c.slice();
+    let h;
+    if (mx === r) h = 60 * (((g - b) / d) % 6);
+    else if (mx === g) h = 60 * ((b - r) / d + 2);
+    else h = 60 * ((r - g) / d + 4);
+    h = (h + deg + 720) % 360;
+    const v = mx, cc = v * (d / mx), x = cc * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - cc;
+    const [rr, gg, bb] = h < 60 ? [cc, x, 0] : h < 120 ? [x, cc, 0] : h < 180 ? [0, cc, x]
+      : h < 240 ? [0, x, cc] : h < 300 ? [x, 0, cc] : [cc, 0, x];
+    return [rr, gg, bb].map((u) => clamp(Math.trunc((u + m) * 255 + 0.5), 0, 255));
   }
 
   // FastLED blend8 / blend (FASTLED_BLEND_FIXED)
@@ -213,9 +219,10 @@
     music: { cmd: 'MUSIC', breathe: 0 },
     sunrise: { cmd: 'SUNRISE', breathe: 0 },
     stars: { cmd: 'STARS', breathe: 0 },
+    sky: { cmd: 'SKY', breathe: 0 },
   };
-  const EFFECTS = ['ocean', 'lava', 'caustic', 'aurora', 'fireflies', 'candle', 'rain', 'stars', 'music'];
-  const EFFECT_ORDER = ['ocean', 'lava', 'caustic', 'aurora', 'fireflies', 'candle', 'rain', 'stars'];   // NEXT without scenes
+  const EFFECTS = ['ocean', 'lava', 'caustic', 'aurora', 'fireflies', 'candle', 'rain', 'stars', 'sky', 'music'];
+  const EFFECT_ORDER = ['ocean', 'lava', 'caustic', 'aurora', 'fireflies', 'candle', 'rain', 'stars', 'sky'];   // NEXT without scenes
   const isEffect = (m) => EFFECTS.includes(m);
   const NUM_SCENES = 8;
 
@@ -230,6 +237,13 @@
     [0.11, 0.13, 1.2, 5.0, 5.1, 0.15], [0.07, 0.19, 3.6, 3.3, 4.7, 0.55], [0.15, 0.10, 5.2, 0.8, 3.3, 0.86],
     [0.12, 0.17, 2.7, 4.4, 5.9, 0.27]];
   const RAIN_INTERVAL = 1.4, RAIN_LIFE = 4.0, RAIN_SPEED = 1.8;
+  const FLY_LEAD = 4.0, FLY_FADE = 1.2;
+  const smooth01 = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  function flyLeader(k) {   // same as flyLeader() in effects.h
+    const a = hash32((k ^ 0x5bd1e995) >>> 0) % FLY_MOTION.length;
+    const b = hash32(((k - 1) ^ 0x5bd1e995) >>> 0) % FLY_MOTION.length;
+    return a === b ? (a + 3) % FLY_MOTION.length : a;
+  }
   const STAR_LED = [[0.23, 0.0], [0.17, 1.9], [0.29, 3.6], [0.13, 5.1]];   // rate, phase
 
   const now = () => performance.now();
@@ -450,6 +464,7 @@
         case 'music': this.renderMusic(t); break;
         case 'sunrise': this.renderSunrise(t, this.sunriseProgress()); break;
         case 'stars': this.renderStars(t); break;
+        case 'sky': this.renderSky(t); break;
         default: return;
       }
       const depth = MODES[this.mode].breathe;
@@ -536,21 +551,33 @@
     }
 
     renderFireflies(t) {
-      const fx = [], fy = [], fb = [];
+      const fx = [], fy = [], fb = [], peak = [];
       for (const m of FLY_MOTION) {
-        fx.push(3.5 + 3.8 * Math.sin(t * m[0] + m[2]) + 0.6 * Math.sin(t * m[0] * 2.7 + m[3]));
-        fy.push(3.5 + 3.8 * Math.cos(t * m[1] + m[3]) + 0.6 * Math.cos(t * m[1] * 3.1 + m[2]));
+        const x = 3.5 + 2.9 * Math.sin(t * m[0] + m[2]) + 0.5 * Math.sin(t * m[0] * 2.7 + m[3]);
+        const y = 3.5 + 2.9 * Math.cos(t * m[1] + m[3]) + 0.5 * Math.cos(t * m[1] * 3.1 + m[2]);
+        fx.push(x); fy.push(y);
         let ph = t / m[4] + m[5];
         ph -= Math.floor(ph);
         const env = ph < 0.22 ? Math.sin((ph / 0.22) * Math.PI) : 0;
         fb.push(env * env);
+        const nx = x - Math.round(x), ny = y - Math.round(y);
+        peak.push(1 / Math.exp(-(nx * nx + ny * ny) / 0.9));
+      }
+      // The relay of lead fireflies: one is always at full (see effects.h).
+      const k = Math.floor(t / FLY_LEAD);
+      for (let j = k - 1; j <= k + 1; j++) {
+        const start = j * FLY_LEAD, end = start + FLY_LEAD;
+        const env = t < start ? smooth01((t - (start - FLY_FADE)) / FLY_FADE)
+          : t > end ? smooth01(1 - (t - end) / FLY_FADE) : 1;
+        const i = flyLeader(j);
+        fb[i] = Math.max(fb[i], env);
       }
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         let v = 0;
         for (let i = 0; i < fx.length; i++) {
           if (fb[i] <= 0) continue;
           const dx = x - fx[i], dy = y - fy[i];
-          v += fb[i] * Math.exp(-(dx * dx + dy * dy) / 0.9);
+          v += fb[i] * peak[i] * Math.exp(-(dx * dx + dy * dy) / 0.9);
         }
         this.set(x, y, addSat([0, 3, 1], scaled(this.firefly, v)));
       }
@@ -627,6 +654,12 @@
         const c = [0, 1, 2].map((k) => blend8(this.starCold[k], this.starWarm[k], warm));
         this.set(3 + (i & 1), 3 + (i >> 1), scaled(c, w));
       });
+    }
+
+    // One centre LED, steady: for the star dome (see effects.h).
+    renderSky(t) {
+      this.fill([0, 0, 0]);
+      this.set(4, 4, scaled(this.starCold, 0.94 + 0.06 * Math.sin(t * 0.11)));
     }
 
     renderSunrise(t, p) {
