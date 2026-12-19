@@ -43,7 +43,7 @@
 
   function loadLed() {
     if (ledFrame) return;
-    ledEmbed.innerHTML = '<iframe src="led/?wait" title="LED Matrix control panel" allow="bluetooth; microphone"></iframe>';
+    ledEmbed.innerHTML = '<iframe src="led/?wait" title="LED Matrix control panel" allow="bluetooth; microphone; display-capture"></iframe>';
     ledFrame = ledEmbed.firstChild;
     ledLoaded = false;
     ledFrame.addEventListener('load', () => {

@@ -155,6 +155,18 @@
   });
 
   link.on('state', ({ line }) => applyBoardState(line));
+
+  // Music source (browser only): the microphone, or the sound this computer is playing
+  $('audioSource').hidden = link.kind !== 'web';
+  $('audioSource').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-src]');
+    if (b) link.setAudioSource(b.dataset.src);       // must run inside the click: Chrome's share window needs it
+  });
+  link.on('audiosource', ({ src, note }) => {
+    $('audioSource').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.src === src));
+    $('audioSourceNote').textContent = note || '';
+    $('audioSourceNote').hidden = !note;
+  });
   // Web Bluetooth connection steps: into the Console, which opens itself when something fails
   link.on('debug', ({ line }) => {
     log(line, 'sys');
@@ -394,7 +406,7 @@
     $('musicGroup').hidden = uiMode !== 'music';
     $('musicHint').textContent = link.kind === 'native'
       ? "The Mac's microphone drives the board while this mode is on."
-      : link.kind === 'web' ? "This computer's microphone drives the board while this mode is on."
+      : link.kind === 'web' ? 'Pick what drives the board: the microphone, or whatever this computer is playing.'
       : 'Music mode listens through the Mac app.';
     document.body.classList.toggle('painting', uiMode === 'paint');
 

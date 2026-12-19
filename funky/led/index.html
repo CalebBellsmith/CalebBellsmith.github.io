@@ -11,6 +11,8 @@
     :root { --bg: #07060d; --stage: #05040a; --panel: #0f0c1d; --raise: #1a1530; --raise-hover: #241d42;
             --line: #2b2450; --text: #e9e6ff; --muted: #8e88b8; --accent: #00f0ff; --ok: #39ff9f; }
     .panel-head h1 { letter-spacing: 0.06em; text-shadow: 0 0 10px rgba(0, 240, 255, 0.5); }
+    .audio-src { margin: 0 0 10px; }
+    .audio-src button.on { background: rgba(0, 240, 255, 0.18); color: #00f0ff; }
     .link[data-state="ready"], .link[data-state="needs-pairing"], .link[data-state="bluetooth-off"] { border-color: #ff2bd6; box-shadow: 0 0 10px rgba(255, 43, 214, 0.45); }
   </style>
 </head>
@@ -120,6 +122,11 @@
       <div class="group" id="musicGroup" hidden>
         <h2>Music</h2>
         <p class="hint" id="musicHint">The Mac's microphone drives the board while this mode is on.</p>
+        <div class="seg seg-small audio-src" role="group" aria-label="Sound source" id="audioSource" hidden>
+          <button type="button" data-src="mic" class="on">Microphone</button>
+          <button type="button" data-src="system">This computer's sound</button>
+        </div>
+        <p class="hint" id="audioSourceNote" hidden></p>
         <div class="meters" aria-hidden="true">
           <span>Bass</span><div class="meter"><div id="mBass"></div></div>
           <span>Mid</span><div class="meter"><div id="mMid"></div></div>

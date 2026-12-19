@@ -364,9 +364,66 @@
     }
 
     // MUSIC mode: the browser's microphone, same bands and gain as the Mac app's meter.
+    // MUSIC mode. Source is the microphone, or (after a click on "This computer's sound")
+    // whatever the computer is playing, shared through Chrome's tab / screen picker.
     async setAudio(on) {
-      if (!on) { if (this.meter) this.meter.stop(); this.meter = null; return; }
+      this.audioWanted = on;
+      if (!on) { this.stopMeter(); return; }
       if (this.meter) return;
+      if (this.audioSource === 'system') {
+        // Leaving Music ended the share; Chrome needs a fresh click to share again.
+        this.audioSource = 'mic';
+        this.emit('audiosource', { src: 'mic', note: "Using the microphone. Click \"This computer's sound\" to share again." });
+      }
+      return this.startMeter();
+    }
+
+    stopMeter() {
+      if (this.meter) this.meter.stop();
+      this.meter = null;
+    }
+
+    async setAudioSource(src) {
+      if (src === 'mic' && this.audioSource !== 'system' && this.meter) return;   // 'system' re-opens the picker, to switch what's shared
+      if (src === 'system') {
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,                        // Chrome won't share sound without a picture; it's dropped at once
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
+            systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include',
+          });
+        } catch (e) {
+          return this.emit('audiosource', { src: this.audioSource || 'mic',
+            note: e.name === 'NotAllowedError' ? 'Sharing was cancelled.' : "Couldn't share this computer's sound: " + e.message });
+        }
+        stream.getVideoTracks().forEach((t) => t.stop());
+        const track = stream.getAudioTracks()[0];
+        if (!track) {
+          return this.emit('audiosource', { src: this.audioSource || 'mic',
+            note: 'No sound was shared. Pick a tab and turn on "Also share tab audio", or Entire screen with "Also share system audio".' });
+        }
+        // "Stop sharing" in Chrome's bar ends it: fall back to the microphone.
+        track.addEventListener('ended', () => {
+          if (this.audioSource !== 'system') return;
+          this.audioSource = 'mic';
+          this.stopMeter();
+          this.emit('audiosource', { src: 'mic', note: 'Sharing stopped; back to the microphone.' });
+          if (this.audioWanted) this.startMeter();
+        });
+        this.stopMeter();
+        this.audioSource = 'system';
+        this.emit('audiosource', { src: 'system', note: 'Following what this computer plays (' + (track.label || 'shared audio') + ').' });
+        if (this.audioWanted) this.startMeter(stream); else stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      this.audioSource = 'mic';
+      this.stopMeter();
+      this.emit('audiosource', { src: 'mic', note: '' });
+      if (this.audioWanted) this.startMeter();
+    }
+
+    async startMeter(stream) {
       try {
         this.meter = await AudioMeter.start((levels) => {
           this.emit('audio', { level: levels[0], bass: levels[1], mid: levels[2], high: levels[3] });
@@ -374,7 +431,7 @@
             this.audioBusy = true;      // drop, don't queue: the board wants the newest levels
             this.chars.audio.writeValueWithoutResponse(levels).catch(() => {}).finally(() => { this.audioBusy = false; });
           }
-        });
+        }, stream);
       } catch (e) {
         this.emit('reply', { line: 'ERR microphone access was refused' });
       }
@@ -388,8 +445,8 @@
 
   // Port of app/mac/AudioMeter.swift: loudness plus bass / mid / high bands, auto-gained.
   const AudioMeter = {
-    async start(onLevels) {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    async start(onLevels, shared) {
+      const stream = shared || await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       const ctx = new AudioContext();
       const src = ctx.createMediaStreamSource(stream);
       const an = ctx.createAnalyser();
