@@ -9,7 +9,7 @@
   const W = 8, H = 8;
   const EFFECTS = MatrixSim.EFFECTS;                 // ocean ... music
   const REAL_FRAME_STALE_MS = 2500;
-  const REQUIRED_FW = 8;                             // FW_VERSION in led_matrix_control.ino
+  const REQUIRED_FW = 9;                             // FW_VERSION in led_matrix_control.ino
   const MODE_TILES = [
     ['ocean', 'Ocean'], ['lava', 'Lava'], ['caustic', 'Caustic'], ['aurora', 'Aurora'],
     ['fireflies', 'Fireflies'], ['candle', 'Candle'], ['rain', 'Rain'], ['stars', 'Stars'], ['sky', 'Sky'], ['music', 'Music'],
@@ -156,6 +156,12 @@
 
   link.on('state', ({ line }) => applyBoardState(line));
 
+  // Web Bluetooth connection steps: into the Console, which opens itself when something fails
+  link.on('debug', ({ line }) => {
+    log(line, 'sys');
+    if (/^(Stopped|Picker|Couldn't|The board closed|Listening)/.test(line)) $('log').closest('details').open = true;
+  });
+
   // Music source (browser only): the microphone, or the sound this computer is playing
   $('audioSource').hidden = link.kind !== 'web';
   $('audioSource').addEventListener('click', (e) => {
@@ -166,11 +172,6 @@
     $('audioSource').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.src === src));
     $('audioSourceNote').textContent = note || '';
     $('audioSourceNote').hidden = !note;
-  });
-  // Web Bluetooth connection steps: into the Console, which opens itself when something fails
-  link.on('debug', ({ line }) => {
-    log(line, 'sys');
-    if (/^(Stopped|Picker|Couldn't|The board closed|Listening)/.test(line)) $('log').closest('details').open = true;
   });
 
   link.on('reply', ({ line }) => {
@@ -252,6 +253,13 @@
     if (kv.brightness) sim.brightness = +kv.brightness;
     if (kv.hue && +kv.hue !== sim.hue) { sim.hue = +kv.hue; sim.applyHue(); }
     if (kv.flip) sim.flip = kv.flip === '1';
+    if (kv.music) {
+      sim.musicColors = kv.music;
+      sim.musicCycle = kv.mcycle === '1';
+      const m = /^([0-9a-f]{6}),([0-9a-f]{6})$/i.exec(kv.mcolors || '');
+      if (m) { sim.musicA = hexToRgb('#' + m[1]); sim.musicB = hexToRgb('#' + m[2]); }
+      sim.applyMusicColors();
+    }
     if (kv.cycle) sim.cycleMinutes = +kv.cycle;
     if (kv.scene) sim.currentScene = +kv.scene;
     if (kv.sleep !== undefined) {
@@ -316,8 +324,8 @@
   function updateNote() {
     const note = $('stageNote');
     if (paired) note.textContent = 'Live from the board.';
-    else if (link.kind === 'web' && lastDetail) note.textContent = lastDetail;
     else if (link.kind === 'preview') note.textContent = 'Simulated preview. Controlling the board needs Chrome, Edge or Arc (Web Bluetooth) or the Mac app.';
+    else if (link.kind === 'web' && lastDetail) note.textContent = lastDetail;
     else if (link.kind === 'web' && !readyToConnect()) note.textContent = 'Simulated preview. Use the button above to connect to the board.';
     else note.textContent = 'Simulated preview. Changes reach the board once it connects.';
   }
@@ -390,7 +398,28 @@
   // ---------- Controls ----------
   const bright = $('bright'), speed = $('speed'), hue = $('hue');
 
+  // ---------- Music colours: a set (warm / cold / your own two), or cycle through everything ----------
+  function syncMusicControls() {
+    $('musicSet').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.set === sim.musicColors));
+    $('musicCustom').hidden = sim.musicColors !== 'custom';
+    $('musicCycle').checked = sim.musicCycle;
+    $('musicSet').classList.toggle('dimmed', sim.musicCycle);
+    if (document.activeElement !== $('musicA')) $('musicA').value = rgbToHex(sim.musicA);
+    if (document.activeElement !== $('musicB')) $('musicB').value = rgbToHex(sim.musicB);
+  }
+  const sendCustom = throttle(() => send('MUSICCOLORS CUSTOM ' + hexToRgb($('musicA').value).concat(hexToRgb($('musicB').value)).join(' ')), 120);
+  $('musicSet').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-set]');
+    if (!b) return;
+    if (sim.musicCycle) send('MUSICCYCLE 0');            // picking a set turns cycling off
+    if (b.dataset.set === 'custom') sendCustom(); else send('MUSICCOLORS ' + b.dataset.set.toUpperCase());
+    syncControls();
+  });
+  ['musicA', 'musicB'].forEach((id) => $(id).addEventListener('input', () => { sendCustom(); syncMusicControls(); }));
+  $('musicCycle').addEventListener('change', (e) => { send('MUSICCYCLE ' + (e.target.checked ? 1 : 0)); syncControls(); });
+
   function syncControls() {
+    syncMusicControls();
     modeButtons.forEach((b) => {
       const on = b.dataset.mode === uiMode;
       b.classList.toggle('on', on);

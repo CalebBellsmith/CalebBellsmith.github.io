@@ -12,7 +12,7 @@
             --line: #2b2450; --text: #e9e6ff; --muted: #8e88b8; --accent: #00f0ff; --ok: #39ff9f; }
     .panel-head h1 { letter-spacing: 0.06em; text-shadow: 0 0 10px rgba(0, 240, 255, 0.5); }
     .audio-src { margin: 0 0 10px; }
-    .audio-src button.on { background: rgba(0, 240, 255, 0.18); color: #00f0ff; }
+    .audio-src button.on, .music-set button.on { background: rgba(0, 240, 255, 0.18); color: #00f0ff; }
     .link[data-state="ready"], .link[data-state="needs-pairing"], .link[data-state="bluetooth-off"] { border-color: #ff2bd6; box-shadow: 0 0 10px rgba(255, 43, 214, 0.45); }
   </style>
 </head>
@@ -127,6 +127,19 @@
           <button type="button" data-src="system">This computer's sound</button>
         </div>
         <p class="hint" id="audioSourceNote" hidden></p>
+        <div class="seg seg-small music-set" role="group" aria-label="Music colours" id="musicSet">
+          <button type="button" data-set="warm" class="on">Warm</button>
+          <button type="button" data-set="cold">Cold</button>
+          <button type="button" data-set="custom">Custom</button>
+        </div>
+        <div class="colour-row music-custom" id="musicCustom" hidden>
+          <input type="color" id="musicA" value="#ff0078" aria-label="Centre colour">
+          <input type="color" id="musicB" value="#00c8ff" aria-label="Edge colour">
+          <span class="hint">centre &rarr; edge</span>
+        </div>
+        <label class="switch-row">
+          <input type="checkbox" id="musicCycle"> <span>Cycle through every colour</span>
+        </label>
         <div class="meters" aria-hidden="true">
           <span>Bass</span><div class="meter"><div id="mBass"></div></div>
           <span>Mid</span><div class="meter"><div id="mMid"></div></div>

@@ -196,6 +196,12 @@
   const AURORA_GP = [[0, 0, 0, 0], [70, 0, 30, 12], [130, 0, 140, 60], [175, 0, 170, 120], [215, 70, 40, 170], [255, 150, 70, 210]];
   const CANDLE_GP = [[0, 0, 0, 0], [60, 60, 8, 0], [120, 170, 45, 0], [180, 255, 100, 8], [230, 255, 150, 40], [255, 255, 190, 90]];
   const MUSIC_GP = [[0, 20, 0, 60], [64, 0, 60, 255], [128, 0, 220, 160], [192, 255, 180, 0], [255, 255, 40, 80]];
+  // MUSIC colour sets (same as effects.h): one set by default, MUSICCYCLE 1 = the full-spectrum fade
+  const MUSIC_WARM_GP = [[0, 255, 20, 0], [90, 255, 80, 0], [170, 255, 145, 10], [255, 255, 200, 70]];
+  const MUSIC_COLD_GP = [[0, 30, 0, 255], [90, 0, 90, 255], [170, 0, 200, 255], [255, 130, 150, 255]];
+  const MUSIC_SETS = { warm: gradientToPalette16(MUSIC_WARM_GP), cold: gradientToPalette16(MUSIC_COLD_GP) };
+  // FastLED's CRGBPalette16(a, b): a straight blend over the 16 entries
+  const twoColourPalette = (a, b) => Array.from({ length: 16 }, (_, i) => a.map((v, k) => Math.trunc(v + ((b[k] - v) * i) / 15)));
   const SUNRISE_GP = [[0, 0, 0, 0], [40, 40, 0, 0], [90, 120, 10, 0], [150, 255, 60, 0], [200, 255, 140, 30], [255, 255, 200, 120]];
 
   const BASE_PALS = {
@@ -269,8 +275,16 @@
       this.sunriseStart = 0; this.sunriseMs = 20 * 60000; this.sunrisePeak = 150;
       this.alarm = { on: false, hh: 7, mm: 0, dur: 20, days: 0x3e, peak: 150 };
       this.audio = { level: 0, bass: 0, mid: 0, high: 0, at: -1e9 };
+      this.musicColors = 'warm';  // warm | cold | custom
+      this.musicCycle = false;    // true: fade through the whole spectrum
+      this.musicA = [255, 0, 120]; this.musicB = [0, 200, 255];   // custom: centre, edge
       this.timersEnabled = true;  // the app turns these off while the real board is in charge
       this.applyHue();
+      this.applyMusicColors();
+    }
+
+    applyMusicColors() {
+      this.musicPal = MUSIC_SETS[this.musicColors] || twoColourPalette(this.musicA, this.musicB);
     }
 
     applyHue() {
@@ -391,6 +405,20 @@
         }
         case 'BRIGHT': { const v = ints(1, 0, 255); if (!v) return 'ERR usage: BRIGHT 0-255'; this.brightness = v[0]; break; }
         case 'SPEED': { const v = ints(1, 1, 10); if (!v) return 'ERR usage: SPEED 1-10'; this.speed = v[0]; break; }
+        case 'MUSICCOLORS': {
+          const which = tok.shift();
+          if (which === 'WARM' || which === 'COLD') this.musicColors = which.toLowerCase();
+          else if (which === 'CUSTOM') {
+            if (tok.length) {
+              const v = ints(6, 0, 255);
+              if (!v) return 'ERR usage: MUSICCOLORS CUSTOM r g b r g b';
+              this.musicA = v.slice(0, 3); this.musicB = v.slice(3);
+            }
+            this.musicColors = 'custom';
+          } else return 'ERR usage: MUSICCOLORS WARM | COLD | CUSTOM [r g b r g b]';
+          this.applyMusicColors(); break;
+        }
+        case 'MUSICCYCLE': { const v = ints(1, 0, 1); if (!v) return 'ERR usage: MUSICCYCLE 0|1'; this.musicCycle = !!v[0]; break; }
         case 'HUE': { const v = ints(1, 0, 359); if (!v) return 'ERR usage: HUE 0-359'; this.hue = v[0]; this.applyHue(); break; }
         case 'SUNRISE': {
           const m = tok.length ? int(tok[0], 1, 60) : 20;
@@ -636,8 +664,8 @@
         const ring = Math.max(0, 1 - Math.abs(d - radius) / 1.6);
         const glow = Math.max(0, 1 - d / 6) * (0.15 + 0.85 * mid);
         const v = clamp(0.08 + ring * (0.3 + 0.7 * bass) + glow * 0.6 + level * 0.2, 0, 1);
-        const idx = Math.trunc(t * 12 + d * 20) & 0xff;
-        let col = colorFromPalette(this.pal.music, idx, Math.trunc(v * 255));
+        const idx = this.musicCycle ? Math.trunc(t * 12 + d * 20) & 0xff : Math.trunc(clamp(d * 36 + level * 40, 0, 255));
+        let col = colorFromPalette(this.musicCycle ? this.pal.music : this.musicPal, idx, Math.trunc(v * 255));
         const s = stretch(noiseAt(x * 0.9, y * 0.9, t * 3));
         if (high > 0.05 && s > 200) col = addSat(col, scaled([255, 255, 255], (high * (s - 200)) / 55));
         this.set(x, y, col);
