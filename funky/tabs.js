@@ -76,10 +76,14 @@
   // ---------- Stark Sight ----------
   // The app serves its own page at 127.0.0.1:8723 and only answers that page, so the site
   // just checks it's up and embeds it; the Launch button opens a starksight:// link that
-  // the app's small launcher (tools/install-web-launch.sh) handles.
+  // the app's small launcher handles (tools/install-windows.ps1, or install-web-launch.sh on a Mac).
   const SS = 'http://127.0.0.1:8723/';
   const ssEmbed = $('ssEmbed');
   let ssUp = null, ssPoll = null;
+
+  // Same key on both, but Windows adds Shift (Ctrl+Alt+S is often taken by a shortcut there)
+  const ssKeys = /Mac/.test(navigator.platform) ? ['Ctrl', 'Option', 'S'] : ['Ctrl', 'Alt', 'Shift', 'S'];
+  $('ssKeys').innerHTML = ssKeys.map(k => '<code>' + k + '</code>').join(' + ');
 
   async function ssAlive() {
     try {
@@ -95,7 +99,7 @@
     if (up === ssUp) return;
     ssUp = up;
     $('ssStatus').innerHTML = up
-      ? '<span class="status-dot on"></span>Running on this Mac.'
+      ? '<span class="status-dot on"></span>Running on this computer.'
       : '<span class="status-dot"></span>Not running.';
     $('ssLaunch').textContent = up ? 'Running' : 'Launch';
     $('ssLaunch').disabled = up;

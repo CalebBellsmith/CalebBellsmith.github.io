@@ -34,11 +34,13 @@
   const TABS = ['dashboard', 'links', 'led', 'starksight', 'canoe', 'library'];
   const sidebar = document.getElementById('sidebar');
   const listeners = {};
+  const PAGE_TITLE = document.title;
 
   function route() {
     const id = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'dashboard';
     document.querySelectorAll('.panel-page').forEach(p => p.classList.toggle('active', p.dataset.page === id));
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === id));
+    document.title = id === 'starksight' ? 'Stark Sight live' : PAGE_TITLE;   // Stark Sight finds its tab by this
     sidebar.classList.remove('open');
     window.scrollTo(0, 0);
     (listeners[id] || []).forEach(fn => fn());

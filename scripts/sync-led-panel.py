@@ -24,10 +24,10 @@ COPY = ["app.js", "effects.js", "style.css", "index.html"]     # link.js stays t
 
 def patch(name, old, new):
     p = DST / name
-    s = p.read_text()
+    s = p.read_bytes().decode("utf-8").replace("\r\n", "\n")
     if s.count(old) != 1:
         sys.exit(f"{name}: expected exactly one match for:\n{old[:200]}\n(the source changed; update this patch)")
-    p.write_text(s.replace(old, new))
+    p.write_bytes(s.replace(old, new).encode("utf-8"))     # same bytes on Mac and Windows
 
 
 for f in COPY:
@@ -92,7 +92,7 @@ patch("index.html", """  <link rel="stylesheet" href="style.css">""", """  <meta
   </style>""")
 
 patch("index.html", """        <p class="hint" id="musicHint">The Mac's microphone drives the board while this mode is on.</p>""",
-"""        <p class="hint" id="musicHint">The Mac's microphone drives the board while this mode is on.</p>
+"""        <p class="hint" id="musicHint">This computer's microphone drives the board while this mode is on.</p>
         <div class="seg seg-small audio-src" role="group" aria-label="Sound source" id="audioSource" hidden>
           <button type="button" data-src="mic" class="on">Microphone</button>
           <button type="button" data-src="system">This computer's sound</button>
@@ -103,9 +103,9 @@ patch("index.html", """        <p class="hint" id="musicHint">The Mac's micropho
 secret = SRC.parent / "pairing.json"
 if secret.exists():
     import json
-    pj = json.loads(secret.read_text())
+    pj = json.loads(secret.read_text(encoding="utf-8"))
     for f in DST.iterdir():
-        text = f.read_text(errors="ignore").lower() if f.is_file() else ""
+        text = f.read_text(encoding="utf-8", errors="ignore").lower() if f.is_file() else ""
         if pj["key"].lower() in text or pj["serviceUUID"].lower() in text:
             sys.exit(f"Refusing: pairing data found in funky/led/{f.name}")
 print("Synced", ", ".join(COPY), "from", SRC)

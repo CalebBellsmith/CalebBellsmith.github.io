@@ -119,13 +119,15 @@
     // Every step goes to the panel's Console, so a failed connection says where it stopped.
     debug(line) { this.emit('debug', { line }); }
 
-    // Chrome can't use Bluetooth if it's off or macOS hasn't allowed Chrome to use it.
+    // The browser can't use Bluetooth if it's off or the system hasn't allowed it.
     async available() {
       if (!navigator.bluetooth.getAvailability) return true;
       try {
         if (await navigator.bluetooth.getAvailability()) return true;
       } catch (e) { return true; }
-      this.emitLink('bluetooth-off', "Chrome can't reach Bluetooth. Turn Bluetooth on, and allow your browser in System Settings > Privacy & Security > Bluetooth, then reload.");
+      this.emitLink('bluetooth-off', /Mac/.test(navigator.platform)
+        ? "Chrome can't reach Bluetooth. Turn Bluetooth on, and allow your browser in System Settings > Privacy & Security > Bluetooth, then reload."
+        : "This browser can't reach Bluetooth. Turn it on in Settings > Bluetooth & devices, then reload.");
       return false;
     }
 
