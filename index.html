@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="home">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -22,104 +22,12 @@
   </script>
   <script src="theme.js"></script>
   <script data-goatcounter="https://calebbellsmith.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
-  <style>
-    /* ---- PROJECT SHOWCASE ---- */
-    .showcase-section {
-      overflow: hidden;
-      padding: 2.5rem 0;
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-      margin-top: 1rem;
-    }
-
-    .showcase-track {
-      display: flex;
-      gap: 1.5rem;
-      transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
-      will-change: transform;
-    }
-
-    .showcase-slide {
-      flex: 0 0 min(72%, 820px);
-      aspect-ratio: 16 / 10;
-      border-radius: var(--r);
-      overflow: hidden;
-      border: 2px solid var(--border);
-      position: relative;
-      background: #111;
-      opacity: 0.4;
-      transition: opacity 0.5s, border-color 0.5s;
-      text-decoration: none;
-      display: block;
-    }
-
-    .showcase-slide.active {
-      opacity: 1;
-      border-color: var(--accent);
-    }
-
-    .showcase-slide img {
-      position: relative;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-
-    /* Photos too tall or wide for the slide are shown whole, over a
-       blurred, darkened copy of themselves instead of empty bars */
-    .showcase-backdrop {
-      position: absolute;
-      inset: -40px;
-      background-size: cover;
-      background-position: center;
-      filter: blur(28px) brightness(0.6);
-    }
-
-    .showcase-slide-label {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      padding: 2rem 1.25rem 1rem;
-      background: linear-gradient(transparent, rgba(0,0,0,0.72));
-      color: #fff;
-      font-family: var(--font-head);
-      font-size: 1.1rem;
-      font-weight: 600;
-      line-height: 1.3;
-    }
-
-    .showcase-dots {
-      display: flex;
-      justify-content: center;
-      gap: 0.5rem;
-      padding-top: 1.25rem;
-    }
-
-    .showcase-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--border);
-      border: none;
-      padding: 0;
-      cursor: pointer;
-      transition: background 0.3s, transform 0.3s;
-    }
-
-    .showcase-dot.active {
-      background: var(--accent);
-      transform: scale(1.4);
-    }
-
-    @media (max-width: 720px) {
-      .showcase-slide { flex-basis: 86%; }
-    }
-
-  </style>
 </head>
 <body>
+
+  <!-- The holographic screen behind the page: see holo.js -->
+  <canvas id="holoCanvas" class="holo-canvas" aria-hidden="true"></canvas>
+  <div id="holoHits" class="holo-hits" aria-hidden="true"></div>
 
   <nav class="site-nav">
     <div class="nav-inner">
@@ -149,10 +57,9 @@
       </div>
     </section>
 
-    <div class="showcase-section page-fade">
-      <div class="showcase-track" id="showcaseTrack"></div>
-      <div class="showcase-dots" id="showcaseDots"></div>
-    </div>
+    <nav class="holo-nav" aria-label="Projects">
+      <ul class="holo-list" id="holoList"></ul>
+    </nav>
   </main>
 
   <footer>
@@ -169,91 +76,7 @@
   </footer>
 
   <script src="data/projects.js"></script>
-  <script>
-    /* ---- Showcase carousel ---- */
-    // Slides are 16:10. A photo close to that shape fills the slide; anything
-    // much taller or wider is shown whole over a blurred copy of itself.
-    // Per project overrides in data/projects.js:
-    //   showcaseFit:      'cover' or 'contain'
-    //   showcasePosition: which part stays in view when cropped, e.g. 'center 30%'
-    const SLIDE_RATIO = 16 / 10;
-    // The carousel opens on this project, then carries on in the usual order (wrapping round)
-    const FIRST = 'centrifuge';
-    const start = Math.max(0, PROJECTS.findIndex(p => p.id === FIRST));
-    const items = PROJECTS.slice(start).concat(PROJECTS.slice(0, start)).map(p => ({
-      id:    p.id,
-      src:   p.thumbnail,
-      title: p.title,
-      fit:   p.showcaseFit,
-      pos:   p.showcasePosition || 'center'
-    }));
-
-    function applyFit(img, item) {
-      let fit = item.fit;
-      if (!fit) {
-        const r = img.naturalWidth / img.naturalHeight;
-        fit = (r > SLIDE_RATIO / 1.3 && r < SLIDE_RATIO * 1.3) ? 'cover' : 'contain';
-      }
-      img.style.objectFit = fit;
-      img.previousElementSibling.hidden = fit === 'cover';
-    }
-
-    const track  = document.getElementById('showcaseTrack');
-    const dotsEl = document.getElementById('showcaseDots');
-    let current = 0;
-    let timer;
-
-    items.forEach((item, i) => {
-      const a = document.createElement('a');
-      a.className = 'showcase-slide' + (i === 0 ? ' active' : '');
-      a.href = `project.html?id=${encodeURIComponent(item.id)}`;
-      a.innerHTML = `
-        <div class="showcase-backdrop" style="background-image:url('${encodeURI(item.src)}')"></div>
-        <img src="${item.src}" alt="${item.title}" loading="lazy" style="object-position:${item.pos}">
-        <div class="showcase-slide-label">${item.title}</div>`;
-      track.appendChild(a);
-      const img = a.querySelector('img');
-      if (img.complete && img.naturalWidth) applyFit(img, item);
-      else img.addEventListener('load', () => applyFit(img, item));
-
-      const dot = document.createElement('button');
-      dot.className = 'showcase-dot' + (i === 0 ? ' active' : '');
-      dot.setAttribute('aria-label', item.title);
-      dot.addEventListener('click', () => { goTo(i); startTimer(); });
-      dotsEl.appendChild(dot);
-    });
-
-    function positionTrack() {
-      const slideW = track.children[0].offsetWidth;
-      const gap    = 24;
-      const contW  = track.parentElement.offsetWidth;
-      const offset = (contW - slideW) / 2 - current * (slideW + gap);
-      track.style.transform = `translateX(${offset}px)`;
-    }
-
-    function goTo(n) {
-      const slides = track.querySelectorAll('.showcase-slide');
-      const dots   = dotsEl.querySelectorAll('.showcase-dot');
-      slides[current].classList.remove('active');
-      dots[current].classList.remove('active');
-      current = ((n % items.length) + items.length) % items.length;
-      slides[current].classList.add('active');
-      dots[current].classList.add('active');
-      positionTrack();
-    }
-
-    function startTimer() {
-      clearInterval(timer);
-      timer = setInterval(() => goTo(current + 1), 3000);
-    }
-
-    track.addEventListener('mouseenter', () => clearInterval(timer));
-    track.addEventListener('mouseleave', startTimer);
-
-    positionTrack();
-    startTimer();
-    window.addEventListener('resize', positionTrack);
-  </script>
+  <script src="holo.js"></script>
 
 </body>
 </html>

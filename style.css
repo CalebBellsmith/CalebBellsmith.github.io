@@ -1049,3 +1049,149 @@ footer {
     margin-bottom: 1.5rem;
   }
 }
+
+/* ---- LANDING PAGE: HOLOGRAPHIC SCREEN (see holo.js) ----
+   Everything here is scoped to .home, which only index.html sets. */
+.home body {
+  overflow-x: hidden;
+  touch-action: pan-y pinch-zoom;   /* sideways swipes spin the screen, up and down still scroll */
+}
+
+.holo-canvas,
+.holo-hits { display: none; }
+
+.holo-on .holo-canvas {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+
+.holo-on .holo-hits {
+  display: block;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 0;
+  cursor: grab;
+}
+
+.holo-hit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100px;
+  height: 100px;
+  transform-origin: 0 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.holo-dragging, .holo-dragging * { cursor: grabbing !important; }
+
+.home main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* Only the writing and the photo catch the pointer, so the screen shows
+   through (and can be clicked) everywhere around them */
+.holo-on main, .holo-on .hero { pointer-events: none; }
+.holo-on .hero-content, .holo-on .hero-photo { pointer-events: auto; cursor: grab; }
+
+.home .hero {
+  width: 100%;
+  padding-top: 3.5rem;
+  padding-bottom: 3.5rem;
+  transition: opacity 0.35s;
+}
+.home .hero-content { flex: 0 1 auto; }
+.holo-on .hero-sub { color: color-mix(in srgb, var(--text) 78%, var(--muted)); }
+.holo-on .hero-content > * { text-shadow: 0 0 14px var(--bg), 0 0 4px var(--bg); }
+.holo-on .btn-primary, .holo-on .btn-ghost { text-shadow: none; }
+.holo-on .btn-ghost { background: color-mix(in srgb, var(--bg) 75%, transparent); }
+
+.holo-on .hero-photo {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 7px color-mix(in srgb, var(--bg) 55%, transparent),
+    0 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 0 50px 6px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* With the mouse over the writing or photo, they fade so the projects take over */
+.holo-on .hero-label, .holo-on .hero-title, .holo-on .hero-sub, .holo-on .hero-photo { transition: opacity 0.35s; }
+.holo-peek .hero-label, .holo-peek .hero-title, .holo-peek .hero-sub, .holo-peek .hero-photo { opacity: 0.65; }
+
+/* While a picture has keyboard focus the intro steps back to show it */
+.holo-focus .hero { opacity: 0.06; }
+
+.home footer {
+  position: relative;
+  z-index: 1;
+  padding-top: 1.25rem;
+  padding-bottom: 1.25rem;
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+}
+
+/* One link per project: off screen for keyboards and screen readers when the
+   screen is running, a plain row of thumbnails when it can't */
+.holo-list { list-style: none; }
+.holo-on .holo-nav {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+html:not(.holo-on) .holo-list {
+  display: flex;
+  gap: 1.25rem;
+  overflow-x: auto;
+  padding: 1.5rem 2rem 2rem;
+}
+html:not(.holo-on) .holo-list a {
+  display: block;
+  width: 260px;
+  font-family: var(--font-head);
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+html:not(.holo-on) .holo-list img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border: 2px solid var(--border);
+  border-radius: var(--r);
+  margin-bottom: 0.5rem;
+}
+
+@media (max-width: 720px) {
+  .home .hero { padding: 2.25rem 1.25rem; }
+  .home .hero-photo { width: 150px; height: 150px; }
+  .home .hero-title { font-size: 2.6rem; }
+  .home .hero-sub { margin-bottom: 1.5rem; }
+  /* A clear stretch of screen to see and swipe, below the buttons */
+  .holo-on .hero { padding-bottom: min(17rem, 34svh); }
+}
+@media (max-width: 480px) {
+  /* The whole nav on one line, so the page itself never slides sideways */
+  .home .nav-links { gap: 0.65rem; }
+  .home .nav-links a { font-size: 0.74rem; }
+  .home .theme-btn { font-size: 0.7rem; padding: 0.2rem 0.5rem; }
+  .home .nav-brand { font-size: 0.8rem; white-space: nowrap; }
+}
+@media (max-width: 350px) {
+  .home .nav-links { gap: 0.4rem; }
+  .home .nav-links a { font-size: 0.68rem; }
+  .home .nav-brand { font-size: 0.66rem; }
+}
